@@ -1,0 +1,4 @@
+# Created by index.py while it runs
+temperature_log.csv
+sensors.json
+*.tmp

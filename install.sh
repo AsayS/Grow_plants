@@ -10,8 +10,8 @@ fi
 
 folder="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-sudo apt-get update
-sudo apt-get install -y python3-serial
+# Turn on the 1-Wire interface, which reads the DS18B20 on GPIO 4 (pin 7)
+sudo raspi-config nonint do_onewire 0
 
 # A Pi without a clock battery boots with the wrong time, so the service waits
 # up to 2 minutes for network time before it starts logging.
@@ -24,7 +24,6 @@ StartLimitIntervalSec=0
 
 [Service]
 User=$(id -un)
-SupplementaryGroups=dialout
 TimeoutStartSec=180
 ExecStartPre=-/usr/bin/timeout 120 /bin/sh -c 'until [ -e /run/systemd/timesync/synchronized ]; do sleep 2; done'
 ExecStart=/usr/bin/python3 "$folder/index.py"
@@ -37,8 +36,15 @@ EOF
 
 sudo systemctl daemon-reload
 sudo systemctl enable grow-logger.service
-echo "Starting (this can take up to 2 minutes if the clock is not synced yet)..."
-sudo systemctl restart grow-logger.service
 
-echo "Done. Readings are saved to $folder/temperature_log.csv"
+if compgen -G "/sys/bus/w1/devices/w1_bus_master*" > /dev/null; then
+    echo "Starting (this can take up to 2 minutes if the clock is not synced yet)..."
+    sudo systemctl restart grow-logger.service
+    echo "Done."
+else
+    echo "Almost done. Restart the Pi to turn on 1-Wire:  sudo reboot"
+    echo "Logging then starts by itself."
+fi
+
+echo "Readings are saved to $folder/temperature_log.csv"
 echo "See what it is doing:  journalctl -u grow-logger -f"

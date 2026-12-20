@@ -10,10 +10,10 @@ Wiring on a Raspberry Pi 4B. All sensors share the same three pins:
 Sensors are numbered 1, 2, 3... in the order they are first seen. sensors.txt
 remembers this with one sensor ID per line: line 1 is sensor 1, and so on. To
 renumber sensors, reorder the lines. To replace a broken sensor, write the new
-sensor's ID over the old one.
+sensor's ID over the old one. SENSOR_NAMES below gives sensors a name.
 
 The Pi's 1-Wire interface must be on; install.sh turns it on. index.py uses
-this file to log sensor 1. Run it directly to show the readings of all sensors:
+this file to log the readings. Run it directly to only show them:
 
     python3 sensor.py
 """
@@ -22,6 +22,9 @@ import os
 import re
 import time
 from pathlib import Path
+
+# Names of sensor 1, 2, and so on. The rest are called "Sensor 3", "Sensor 4"...
+SENSOR_NAMES = ["Incubator", "Big Pot"]
 
 W1_DEVICES = Path("/sys/bus/w1/devices")  # provided by the 1-Wire driver
 SENSORS_FILE = Path(__file__).resolve().parent / "sensors.txt"
@@ -37,6 +40,13 @@ TEMPERATURE = re.compile(r"YES\n.*t=(-?\d+)")
 ALL_ZEROS = "00 " * 9
 
 POWER_ON_DEFAULT = 85.0  # sent when the sensor has not measured anything yet
+
+
+def sensor_name(number):
+    """Return the name of a sensor; the first sensor is number 1."""
+    if number <= len(SENSOR_NAMES):
+        return SENSOR_NAMES[number - 1]
+    return f"Sensor {number}"
 
 
 def find_sensors():
@@ -96,23 +106,17 @@ def read_all_temperatures():
         time.sleep(READ_DELAY)
 
 
-def read_temperatures():
-    """Yield (celsius, status) of sensor 1 only, forever. Used by index.py."""
-    while True:
-        sensors = find_sensors() or ["none"]
-        yield read_sensor(sensors[0])
-        time.sleep(READ_DELAY)
-
-
-def format_reading(celsius, status):
-    """Return a reading as text, or the problem if there is no valid reading."""
-    return status if celsius is None else f"{celsius:.2f} °C"
+def format_readings(readings):
+    """Return the readings as one line of text, with problems in words."""
+    return "   ".join(
+        f"{sensor_name(number)}: {status if celsius is None else f'{celsius:.2f} °C'}"
+        for number, (celsius, status) in enumerate(readings, 1)
+    )
 
 
 def main():
     for readings in read_all_temperatures():
-        texts = [f"{n}: {format_reading(*r)}" for n, r in enumerate(readings, 1)]
-        print("   ".join(texts), flush=True)
+        print(format_readings(readings), flush=True)
 
 
 if __name__ == "__main__":

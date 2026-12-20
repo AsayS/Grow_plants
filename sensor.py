@@ -1,23 +1,30 @@
-"""Read temperatures from a DS18B20 connected to a Raspberry Pi's GPIO pins.
+"""Read temperatures from DS18B20 sensors on a Raspberry Pi's GPIO pins.
 
-Wiring on a Raspberry Pi 4B:
+Wiring on a Raspberry Pi 4B. All sensors share the same three pins:
 
     DS18B20 VDD   ->  pin 1 (3.3 V, never 5 V)
     DS18B20 data  ->  pin 7 (GPIO 4)
     DS18B20 GND   ->  pin 9 (ground)
-    4.7 kOhm resistor between VDD and data
+    one 4.7 kOhm resistor between VDD and data, however many sensors there are
+
+Sensors are numbered 1, 2, 3... in the order they are first seen. sensors.txt
+remembers this with one sensor ID per line: line 1 is sensor 1, and so on. To
+renumber sensors, reorder the lines. To replace a broken sensor, write the new
+sensor's ID over the old one.
 
 The Pi's 1-Wire interface must be on; install.sh turns it on. index.py uses
-this file to log the readings. Run it directly to only show them:
+this file to log sensor 1. Run it directly to show the readings of all sensors:
 
     python3 sensor.py
 """
 
+import os
 import re
 import time
 from pathlib import Path
 
 W1_DEVICES = Path("/sys/bus/w1/devices")  # provided by the 1-Wire driver
+SENSORS_FILE = Path(__file__).resolve().parent / "sensors.txt"
 READ_DELAY = 2  # seconds to wait between readings
 
 # The driver reports thousandths of a degree after a checksum result:
@@ -32,7 +39,29 @@ ALL_ZEROS = "00 " * 9
 POWER_ON_DEFAULT = 85.0  # sent when the sensor has not measured anything yet
 
 
-def read_temperature():
+def find_sensors():
+    """Return the IDs of all sensors seen so far, starting with sensor 1.
+
+    New sensors are added to sensors.txt. Missing ones stay in the list, so the
+    other sensors keep their numbers.
+    """
+    known = SENSORS_FILE.read_text().split() if SENSORS_FILE.exists() else []
+    # 28 is the DS18B20's type code
+    connected = sorted(device.name for device in W1_DEVICES.glob("28-*"))
+    sensors = list(dict.fromkeys(known + connected))  # without duplicates
+
+    if not set(connected) <= set(known):
+        # Swap in a complete file, so that a power cut cannot leave half of one
+        temporary = SENSORS_FILE.with_suffix(f".{os.getpid()}.tmp")
+        with temporary.open("w") as file:
+            file.write("\n".join(sensors) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, SENSORS_FILE)
+    return sensors
+
+
+def read_sensor(sensor):
     """Measure once, which takes about a second, and return (celsius, status).
 
     celsius is None when there is no valid reading; status then says why.
@@ -40,12 +69,8 @@ def read_temperature():
     if not any(W1_DEVICES.glob("w1_bus_master*")):
         return None, "1-Wire not enabled"
 
-    sensors = sorted(W1_DEVICES.glob("28-*"))  # 28 is the DS18B20's type code
-    if not sensors:
-        return None, "sensor not detected"
-
     try:
-        data = (sensors[0] / "w1_slave").read_text()
+        data = (W1_DEVICES / sensor / "w1_slave").read_text()
     except OSError:
         data = ""
     # A sensor that was just unplugged stays listed for a while but is silent
@@ -61,10 +86,21 @@ def read_temperature():
     return celsius, "ok"
 
 
-def read_temperatures():
-    """Yield (celsius, status) forever, also while the sensor is missing."""
+def read_all_temperatures():
+    """Yield a list with (celsius, status) for every sensor, forever.
+
+    The list always has sensor 1, even if no sensor was ever connected.
+    """
     while True:
-        yield read_temperature()
+        yield [read_sensor(sensor) for sensor in find_sensors() or ["none"]]
+        time.sleep(READ_DELAY)
+
+
+def read_temperatures():
+    """Yield (celsius, status) of sensor 1 only, forever. Used by index.py."""
+    while True:
+        sensors = find_sensors() or ["none"]
+        yield read_sensor(sensors[0])
         time.sleep(READ_DELAY)
 
 
@@ -74,8 +110,9 @@ def format_reading(celsius, status):
 
 
 def main():
-    for celsius, status in read_temperatures():
-        print(format_reading(celsius, status), flush=True)
+    for readings in read_all_temperatures():
+        texts = [f"{n}: {format_reading(*r)}" for n, r in enumerate(readings, 1)]
+        print("   ".join(texts), flush=True)
 
 
 if __name__ == "__main__":
